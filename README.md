@@ -33,9 +33,13 @@ set per node in `semubot_support/launch/semubot_bringup.launch.py`.
 ## Loop (local/cloud)
 
 Speech detection -> whisper.cpp server -> LLM (last 12 exchanges of history) -> TTS -> `play`.
-LLM failures are logged and the robot says "Vabandust, ma ei saa praegu mõelda.". Switching
-mode clears the history; switching to `local` pre-warms llama.cpp's prompt cache (first uncached
-prompt takes ~50 s on the NUC CPU, cached replies ~5-15 s).
+The reply is streamed from the LLM and spoken sentence by sentence: the first sentence is
+synthesised and played while the model writes the next one. LLM failures are logged and the
+robot says "Vabandust, ma ei saa praegu mõelda.". Switching mode clears the history; switching
+to `local` pre-warms llama.cpp's prompt cache. The system prompt is about 850 tokens (it was
+about 1 960 until December 2026, which made the first uncached prompt take ~50 s on the NUC CPU;
+on a laptop CPU the shorter prompt cut that to 19 s with the same answer ratings, the NUC
+number is still to be measured).
 
 ## Speech detection (`semubot_brain/vad.py`)
 
@@ -74,7 +78,9 @@ The current settings plus the available speakers are published latched on
 
 ## Conversation history, log and cloud usage
 
-- **History:** the last 12 exchanges are sent to the LLM. They are forgotten on a mode change and
+- **History:** up to 12 exchanges are sent to the LLM. Past 12 the history is cut back to the
+  last 6 in one step, not one exchange per turn, so the part llama.cpp has already cached stays
+  identical for several turns (every changed token makes it re-read the rest). They are forgotten on a mode change and
   after **5 minutes without an exchange** (checked every 10 s), so the next visitor starts fresh.
 - **Conversation log:** the last 30 events (`heard`, `said`, `typed`, `info`, `error`) with a
   timestamp, published as a JSON list (latched) on `/semubot/conversation_log` for the chest
