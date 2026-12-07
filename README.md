@@ -13,7 +13,9 @@ ROS 2 (Jazzy) package for Semubot's conversational "brain". One node, `semu_brai
 
 Text published on `/speech_input` (webapp text form, quick chat) is spoken in **every** mode.
 While the robot speaks or thinks, the mic is ignored so it never answers itself.
-All replies are Estonian and spoken with the TartuNLP TTS (`~/tts-worker-test`, speaker `mari`).
+Replies are Estonian, or Estonian and English in the bilingual language mode (see Voice and
+language below), and are spoken by one of two voice services: the TartuNLP TTS
+(`~/tts-worker-test`) or the brain's own Pocket TTS service (`tts_server`).
 
 ## Topics
 
@@ -67,14 +69,27 @@ by publishing `std_msgs/Float32` on `/semubot/vad_threshold`. It is saved in
 level is published on `/semubot/audio_level` (`Float32MultiArray` `[rms, speech_probability]`,
 10 times a second, in every mode).
 
-## Voice
+## Voice and language
 
-Voice and speed are set on the chest display (Kõnerežiim -> Hääl) or by publishing JSON on
-`/semubot/tts_settings` (`std_msgs/String`, e.g. `{"speaker": "vesta", "speed": 1.2}`; either key
-may be left out). Speakers are read from the TTS server at startup (`GET /v2`); speed is 0.5-2.0.
-The current settings plus the available speakers are published latched on
-`/semubot/tts_settings_state`. Settings are saved in `~/.config/semubot/tts.json`, which the
-`speak` command also reads.
+Four settings, changed on the chest display (Kõnerežiim -> Hääl) or by publishing JSON on
+`/semubot/tts_settings` (`std_msgs/String`; any key may be left out):
+
+| Key | Values | Meaning |
+|---|---|---|
+| `voice` | `auto` (default), `tartunlp`, `pocket` | which service speaks; `auto` = TartuNLP in the `et` language mode, Pocket TTS in `et-en` |
+| `speaker` | a name the active service offers | e.g. `mari` (TartuNLP), `reporter` (Pocket); changes to that service's default when the service changes |
+| `speed` | 0.5-2.0 | playback speed |
+| `language` | `et` (default), `et-en` | `et`: the robot answers in Estonian whatever it hears; `et-en`: it answers in English when spoken to in English and returns to Estonian when the person does |
+
+The language mode selects the system prompt. Changing it starts a new conversation (the prompt
+cache is rebuilt, in `local` mode the warm-up runs again). The `et-en` prompt has not yet been
+rated on the test set the `et` prompt was rated on. The voice and the language are independent
+settings; `auto` is only a default pairing.
+
+Speakers are read from both services at startup (`GET /v2`). The current settings, the active
+service (`active_voice`), its speakers (`speakers`) and all speakers per service (`voices`) are
+published latched on `/semubot/tts_settings_state`. Settings are saved in
+`~/.config/semubot/tts.json`, which the `speak` command also reads.
 
 ## Conversation history, log and cloud usage
 
@@ -107,7 +122,8 @@ doing: `{"stage": ..., "mode": ..., "since": <unix time>}` with stage `manual` (
 Two sources, read at startup; restart the node after edits.
 
 The robot profile (`semubot_bringup/config/profiles/<revision>.yaml`, section `semu_brain_node`) holds
-what describes the robot: `tts_speaker` (default `mari`), `cloud_provider` (claude|openai),
+what describes the robot: `tts_voice` (default `auto`), `tts_speaker` (default: the voice's own),
+`language` (default `et`), `cloud_provider` (claude|openai),
 `claude_model` (default `claude-opus-5-5`), `openai_model`, `cloud_price_input`, `cloud_price_output`.
 The node gets it as its parameter file:
 
@@ -116,14 +132,21 @@ ros2 run semubot_brain llm_controller --ros-args --params-file <profile.yaml>
 ```
 
 `~/.config/semubot/brain.env` holds what belongs to this computer and is not in git: `ANTHROPIC_API_KEY`,
-`OPENAI_API_KEY`, `LOCAL_LLM_URL`, `WHISPER_URL`, `TTS_URL`, `VAD_MODEL`. Any key of the profile may
-also be set there in upper case; `brain.env` and the process environment override the profile.
+`OPENAI_API_KEY`, `LOCAL_LLM_URL`, `WHISPER_URL` (whisper-server or the brain's `asr_server`, same
+API), `TTS_URL` (TartuNLP), `POCKET_TTS_URL` (the brain's `tts_server`, default `127.0.0.1:8002/v2`),
+`UTTERANCE_LIMIT` (seconds per recording, default 15 for whisper-server with `-ac 768`; 30 or more
+with `asr_server`, which has no window), `VAD_MODEL`. Any key of the profile may also be set there
+in upper case; `brain.env` and the process environment override the profile.
 
 ## Services it needs (systemd **user** services of `semubot`, lingering enabled)
 
 - `llama-server.service` - EstLLM 8B Q4_K_M on `127.0.0.1:8082`
-- `whisper-server.service` - TalTech Estonian whisper large-v3-turbo (`-t 8 -ac 768`, utterances up to ~15 s, ~8 s per transcription) on `127.0.0.1:8081`
-- TTS API from `~/tts-worker-test` (docker compose) on `127.0.0.1:8001`
+- speech recognition on `127.0.0.1:8081`, one of:
+  - `whisper-server.service` - TalTech Estonian whisper large-v3-turbo (`-t 8 -ac 768`, utterances up to ~15 s, ~8 s per transcription)
+  - `asr_server` (this package) - TalTech streaming zipformer through sherpa-onnx: `asr_server --model-dir <zipformer dir> --int8 --threads 4`; about 0.1 s per second of speech on a laptop CPU, no utterance limit; needs `pip install sherpa-onnx numpy` and the model files from https://huggingface.co/TalTechNLP/streaming-zipformer.et-en (or `-large.et-en.w2n`, which writes numbers as digits)
+- text to speech, both may run:
+  - TartuNLP TTS from `~/tts-worker-test` (docker compose) on `127.0.0.1:8001`
+  - `tts_server` (this package) - Pocket TTS on `127.0.0.1:8002`: `tts_server --config estonian.yaml --voices <dir of speaker.wav files>`; needs `pip install pocket-tts` (brings PyTorch) and the Estonian model `cbentes/pocket-tts-estonian`; about 0.4 s per second of speech on a laptop CPU; speed uses `sox tempo`
 
 `systemctl --user status llama-server whisper-server`
 
