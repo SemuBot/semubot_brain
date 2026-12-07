@@ -1,4 +1,6 @@
 """LLM backends used by the brain node. No ROS dependency, so they are unit-testable."""
+import json
+
 import requests
 
 
@@ -20,31 +22,70 @@ class OpenAIChatBackend:
         self.timeout = timeout
         self.last_usage = None  # Token counts of the last successful request
 
-    def reply(self, system_prompt, messages):
+    def _request(self, system_prompt, messages, stream=False):
         body = {
             'model': self.model,
             'messages': [{'role': 'system', 'content': system_prompt}] + list(messages),
             self.token_param: self.max_tokens,
             **self.extra_body,
         }
+        if stream:
+            body['stream'] = True
+            body['stream_options'] = {'include_usage': True}
         headers = {'Authorization': f'Bearer {self.api_key}'} if self.api_key else {}
         self.last_usage = None
         try:
-            response = requests.post(self.url, json=body, headers=headers, timeout=self.timeout)
+            response = requests.post(self.url, json=body, headers=headers, timeout=self.timeout,
+                                     stream=stream)
         except requests.exceptions.RequestException as e:
             raise BackendError(f'{self.url}: {e}') from e
         if response.status_code != 200:
             raise BackendError(f'{self.url}: HTTP {response.status_code}: {response.text[:300]}')
+        return response
+
+    def _set_usage(self, usage):
+        if usage:
+            self.last_usage = {'input_tokens': usage.get('prompt_tokens', 0) or 0,
+                               'output_tokens': usage.get('completion_tokens', 0) or 0}
+
+    def reply(self, system_prompt, messages):
+        response = self._request(system_prompt, messages)
         try:
             text = response.json()['choices'][0]['message']['content']
         except (ValueError, KeyError, IndexError, TypeError) as e:
             raise BackendError(f'{self.url}: unexpected response: {response.text[:300]}') from e
         if not isinstance(text, str) or not text.strip():
             raise BackendError(f'{self.url}: empty reply')
-        usage = response.json().get('usage') or {}
-        self.last_usage = {'input_tokens': usage.get('prompt_tokens', 0) or 0,
-                           'output_tokens': usage.get('completion_tokens', 0) or 0}
+        self._set_usage(response.json().get('usage'))
         return text.strip()
+
+    def stream(self, system_prompt, messages):
+        """Yield the reply piece by piece as the server writes it; BackendError like reply()."""
+        response = self._request(system_prompt, messages, stream=True)
+        got_text = False
+        try:
+            for line in response.iter_lines():
+                if isinstance(line, bytes):
+                    line = line.decode('utf-8', 'replace')
+                if not line.startswith('data:'):
+                    continue
+                data = line[5:].strip()
+                if data == '[DONE]':
+                    break
+                try:
+                    chunk = json.loads(data)
+                except ValueError as e:
+                    raise BackendError(f'{self.url}: unexpected stream chunk: {data[:300]}') from e
+                self._set_usage(chunk.get('usage'))
+                choices = chunk.get('choices') or []
+                piece = (choices[0].get('delta') or {}).get('content') if choices else None
+                if piece:
+                    got_text = True
+                    yield piece
+        except requests.exceptions.RequestException as e:
+            raise BackendError(f'{self.url}: {e}') from e
+        if not got_text:
+            raise BackendError(f'{self.url}: empty reply')
 
 
 class ClaudeBackend:

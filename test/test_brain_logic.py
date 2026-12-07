@@ -48,6 +48,43 @@ def test_openai_backend_sends_key_and_token_param():
     assert 'max_tokens' not in post.call_args.kwargs['json']
 
 
+def _stream_response(lines, status=200):
+    resp = mock.Mock(status_code=status, text='')
+    resp.iter_lines.return_value = iter(lines)
+    return resp
+
+
+def test_openai_backend_streams_pieces_and_usage():
+    backend = OpenAIChatBackend('http://127.0.0.1:8082', 'local')
+    lines = [
+        b'data: {"choices": [{"delta": {"role": "assistant"}}]}',
+        b'',
+        b'data: {"choices": [{"delta": {"content": "Tere"}}]}',
+        b'data: {"choices": [{"delta": {"content": "!"}}]}',
+        b'data: {"choices": [], "usage": {"prompt_tokens": 900, "completion_tokens": 2}}',
+        b'data: [DONE]',
+    ]
+    with mock.patch('requests.post', return_value=_stream_response(lines)) as post:
+        pieces = list(backend.stream('SYS', [{'role': 'user', 'content': 'hei'}]))
+    assert pieces == ['Tere', '!']
+    assert backend.last_usage == {'input_tokens': 900, 'output_tokens': 2}
+    body = post.call_args.kwargs['json']
+    assert body['stream'] is True and body['stream_options'] == {'include_usage': True}
+    assert post.call_args.kwargs['stream'] is True
+
+
+@pytest.mark.parametrize('lines', [
+    [b'data: [DONE]'],
+    [b'data: {"choices": [{"delta": {}}]}', b'data: [DONE]'],
+    [b'data: not json'],
+])
+def test_openai_backend_stream_errors_raise_backend_error(lines):
+    backend = OpenAIChatBackend('http://x', 'local')
+    with mock.patch('requests.post', return_value=_stream_response(lines)):
+        with pytest.raises(BackendError):
+            list(backend.stream('S', []))
+
+
 @pytest.mark.parametrize('outcome', [
     requests.exceptions.Timeout('slow'),
     requests.exceptions.ConnectionError('down'),
@@ -115,20 +152,68 @@ def test_claude_backend_refusal_and_api_error_raise():
 
 # --- Conversation ------------------------------------------------------------
 
-def test_conversation_trims_and_resets():
-    backend = mock.Mock()
+def test_conversation_trims_in_one_step_and_resets():
+    backend = mock.Mock(spec=['reply'])
     backend.reply.side_effect = lambda system, msgs: f'vastus {len(msgs)}'
-    conv = Conversation(max_exchanges=2)
-    for i in range(3):
+    conv = Conversation(max_exchanges=2, keep_exchanges=1)
+    for i in range(2):
         conv.ask(backend, 'S', f'küsimus {i}')
-    assert len(conv.messages) == 4
-    assert conv.messages[0] == {'role': 'user', 'content': 'küsimus 1'}
+    assert len(conv.messages) == 4  # at the limit, nothing cut yet
+    conv.ask(backend, 'S', 'küsimus 2')
+    assert conv.messages == [{'role': 'user', 'content': 'küsimus 2'},
+                             {'role': 'assistant', 'content': 'vastus 5'}]
     conv.reset()
     assert conv.messages == []
 
 
+def test_conversation_keeps_the_cached_prefix_for_several_turns():
+    # Each turn's messages should start with the previous turn's, or llama.cpp re-reads them.
+    backend = mock.Mock(spec=['reply'])
+    backend.reply.return_value = 'v'
+    conv = Conversation(max_exchanges=4, keep_exchanges=2)
+    sent = []
+    for i in range(10):
+        conv.ask(backend, 'S', f'k{i}')
+        sent.append(list(backend.reply.call_args.args[1]))
+    broken = sum(1 for a, b in zip(sent, sent[1:]) if b[:len(a)] != a)
+    assert broken == 2  # after turns 5 and 8; cutting one exchange per turn breaks turns 6 to 10
+    assert all(len(m) <= 2 * 4 + 1 for m in sent)
+
+
+def test_conversation_streams_pieces_and_stores_the_whole_reply():
+    class Streaming:
+        def stream(self, system, msgs):
+            yield 'Tere! '
+            yield 'Kuidas läheb?'
+    conv = Conversation()
+    pieces = []
+    reply = conv.ask(Streaming(), 'S', 'hei', on_text=pieces.append)
+    assert pieces == ['Tere! ', 'Kuidas läheb?']
+    assert reply == 'Tere! Kuidas läheb?'
+    assert conv.messages[-1] == {'role': 'assistant', 'content': 'Tere! Kuidas läheb?'}
+
+
+def test_conversation_without_stream_hands_over_the_whole_reply():
+    backend = mock.Mock(spec=['reply'])
+    backend.reply.return_value = 'Tere!'
+    pieces = []
+    assert Conversation().ask(backend, 'S', 'hei', on_text=pieces.append) == 'Tere!'
+    assert pieces == ['Tere!']
+
+
+def test_conversation_unchanged_when_stream_breaks():
+    class Breaking:
+        def stream(self, system, msgs):
+            yield 'Tere'
+            raise BackendError('down')
+    conv = Conversation()
+    with pytest.raises(BackendError):
+        conv.ask(Breaking(), 'S', 'hei', on_text=lambda t: None)
+    assert conv.messages == []
+
+
 def test_conversation_unchanged_on_backend_error():
-    backend = mock.Mock()
+    backend = mock.Mock(spec=['reply'])
     backend.reply.side_effect = BackendError('down')
     conv = Conversation()
     with pytest.raises(BackendError):
