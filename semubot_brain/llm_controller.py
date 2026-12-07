@@ -160,6 +160,11 @@ class SemuBrainNode(Node):
         if mode not in MODES:
             self.get_logger().warn(f'Ignoring invalid mode {msg.data!r}')
             return
+        if mode == 'cloud' and not self.config.cloud_enabled:
+            self.get_logger().warn(f'Ignoring mode cloud: {self.config.cloud_error}')
+            self.log.add('info', 'Pilve AI on selle roboti profiilis keelatud')
+            self._publish_log()
+            return
         with self.lock:
             if mode != self.mode:
                 self.mode = mode
@@ -405,12 +410,14 @@ class SemuBrainNode(Node):
         whisper_seconds = time.time() - start
         if len(text) < 3:
             self.get_logger().info(
-                f'[HEARD] Whisper found no words ({text!r}) in {whisper_seconds:.1f} s; '
+                f'[HEARD] Whisper found no words in {whisper_seconds:.1f} s; '
                 'nothing sent to the LLM')
             self._log('audio', 'Kõnetuvastus ei leidnud sõnu, keelemudelile ei saadetud',
                       f'kõnetuvastus {whisper_seconds:.1f} s')
             return
-        self.get_logger().info(f'[HEARD] {text} -> sending to LLM ({mode})')
+        # What was said stays out of the journal unless the node runs at debug level
+        self.get_logger().debug(f'[HEARD] {text}')
+        self.get_logger().info(f'[HEARD] {len(text.split())} words -> sending to LLM ({mode})')
         self._log('heard', text, f'kõnetuvastus {whisper_seconds:.1f} s, '
                                  f'saadetud: {MODE_NAMES[mode]}')
 
@@ -443,7 +450,8 @@ class SemuBrainNode(Node):
         if not self._mode_is(mode):
             self.get_logger().info('Mode changed while replying, the rest was not spoken')
             return
-        self.get_logger().info(f'[SPEAKING] {reply}')
+        self.get_logger().debug(f'[SPEAKING] {reply}')
+        self.get_logger().info(f'[SPEAKING] {len(reply.split())} words')
         first = (f'esimene heli {speaker.first_audio - start:.1f} s'
                  if speaker.first_audio else 'heli puudub')
         details = (f'{MODE_NAMES[mode]} {llm_seconds:.1f} s · {first} · '

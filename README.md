@@ -9,7 +9,7 @@ ROS 2 (Jazzy) package for Semubot's conversational "brain". One node, `semu_brai
 |---|---|---|
 | `manual` (default after start) | off | operator text / quick-chat from the webapp |
 | `local` | on | llama.cpp server running TartuNLP Llama-3.1-EstLLM-8B-Instruct |
-| `cloud` | on | Claude or OpenAI (`CLOUD_PROVIDER` in brain.env) |
+| `cloud` | on | Claude or OpenAI (`CLOUD_PROVIDER` in brain.env); refused when the profile says `cloud_enabled: false` |
 
 Text published on `/speech_input` (webapp text form, quick chat) is spoken in **every** mode.
 While the robot speaks or thinks, the mic is ignored so it never answers itself.
@@ -62,6 +62,9 @@ Every recording is logged (journal lines starting with `[REC]`, and `audio` entr
 conversation log): when it starts (loudness and speech probability), and how it ends - sent to
 Whisper (length, seconds of speech, ended by 1.2 s of silence or the 15 s limit) or discarded
 (too little speech). If Whisper finds no words, that is logged too and nothing goes to the LLM.
+What was said and what the robot replied are not written to the journal: the `[HEARD]` and
+`[SPEAKING]` lines carry word counts only. The text itself is logged at debug level, which shows
+only when the node runs with `--ros-args --log-level semu_brain_node:=debug`.
 
 The threshold is set on the chest display (admin menu -> Kõnerežiim -> Mikrofon) or
 by publishing `std_msgs/Float32` on `/semubot/vad_threshold`. It is saved in
@@ -123,7 +126,8 @@ Two sources, read at startup; restart the node after edits.
 
 The robot profile (`semubot_bringup/config/profiles/<revision>.yaml`, section `semu_brain_node`) holds
 what describes the robot: `tts_voice` (default `auto`), `tts_speaker` (default: the voice's own),
-`language` (default `et`), `cloud_provider` (claude|openai),
+`language` (default `et`), `cloud_enabled` (default true; `false` makes the node refuse the `cloud`
+mode, for the hospital), `cloud_provider` (claude|openai),
 `claude_model` (default `claude-opus-5-5`), `openai_model`, `cloud_price_input`, `cloud_price_output`.
 The node gets it as its parameter file:
 
