@@ -283,3 +283,15 @@ def test_profile_env():
     assert config.tts_speaker == 'mari'  # brain.env and the environment win over the profile
     assert profile_env({'tts_voice': 'pocket', 'language': 'et-en'}) == {
         'TTS_VOICE': 'pocket', 'LANGUAGE': 'et-en'}
+
+
+def test_cloud_disabled_by_profile():
+    openai = {'CLOUD_PROVIDER': 'openai', 'OPENAI_API_KEY': 'k', 'OPENAI_MODEL': 'm'}
+    config = load_config({**openai, 'CLOUD_ENABLED': 'false'})
+    assert config.cloud_enabled is False
+    assert config.cloud_backend is None
+    assert 'disabled' in config.cloud_error
+    # the profile passes a YAML bool; brain.env a word; anything else means enabled
+    assert load_config({**openai, **profile_env({'cloud_enabled': False})}).cloud_enabled is False
+    assert load_config({**openai, 'CLOUD_ENABLED': 'yes'}).cloud_enabled is True
+    assert load_config(openai).cloud_enabled is True

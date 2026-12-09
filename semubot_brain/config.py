@@ -9,8 +9,8 @@ MODES = ('manual', 'local', 'cloud')
 ENV_FILE = os.path.expanduser('~/.config/semubot/brain.env')
 # Settings that describe the robot rather than the computer: they come from the robot profile
 # (semubot_bringup/config/profiles) as ROS parameters. brain.env and the environment override them.
-PROFILE_KEYS = ('tts_voice', 'tts_speaker', 'language', 'cloud_provider', 'claude_model',
-                'openai_model', 'cloud_price_input', 'cloud_price_output')
+PROFILE_KEYS = ('tts_voice', 'tts_speaker', 'language', 'cloud_enabled', 'cloud_provider',
+                'claude_model', 'openai_model', 'cloud_price_input', 'cloud_price_output')
 
 
 def read_env_file(path):
@@ -51,6 +51,7 @@ class Config:
     vad_model: str
     cloud_model: str = ''
     cloud_prices: tuple = None  # USD per million (input, output) tokens, None if unknown
+    cloud_enabled: bool = True  # False: the profile forbids cloud mode on this robot
 
 
 def load_config(env):
@@ -60,9 +61,15 @@ def load_config(env):
         extra_body={'cache_prompt': True},
         timeout=180,  # an uncached system prompt takes ~50 s on the NUC CPU
     )
-    cloud, error = _cloud_backend(env)
+    enabled = _enabled(env.get('CLOUD_ENABLED'))
+    if enabled:
+        cloud, error = _cloud_backend(env)
+    else:
+        cloud = None
+        error = 'Cloud mode is disabled for this robot (cloud_enabled: false)'
     cloud_model = getattr(cloud, 'model', '')
     return Config(
+        cloud_enabled=enabled,
         cloud_model=cloud_model,
         cloud_prices=price_for(cloud_model, env) if cloud else None,
         whisper_url=env.get('WHISPER_URL', 'http://127.0.0.1:8081/inference'),
@@ -85,6 +92,12 @@ def _seconds(value, default):
         return float(value) if value not in (None, '') else default
     except ValueError:
         return default
+
+
+def _enabled(value):
+    """Read a yes/no setting: anything but false, no, off or 0 means enabled."""
+    word = str(value if value is not None else '').strip().lower()
+    return word not in ('false', 'no', 'off', '0')
 
 
 def _cloud_backend(env):
