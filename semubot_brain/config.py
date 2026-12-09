@@ -9,8 +9,8 @@ MODES = ('manual', 'local', 'cloud')
 ENV_FILE = os.path.expanduser('~/.config/semubot/brain.env')
 # Settings that describe the robot rather than the computer: they come from the robot profile
 # (semubot_bringup/config/profiles) as ROS parameters. brain.env and the environment override them.
-PROFILE_KEYS = ('tts_speaker', 'cloud_provider', 'claude_model', 'openai_model',
-                'cloud_price_input', 'cloud_price_output')
+PROFILE_KEYS = ('tts_voice', 'tts_speaker', 'language', 'cloud_provider', 'claude_model',
+                'openai_model', 'cloud_price_input', 'cloud_price_output')
 
 
 def read_env_file(path):
@@ -38,9 +38,13 @@ def profile_env(values):
 
 @dataclass
 class Config:
-    whisper_url: str
-    tts_url: str
-    tts_speaker: str
+    whisper_url: str  # whisper-server or the brain's asr_server, same API
+    tts_url: str  # the TartuNLP voice service
+    pocket_tts_url: str  # the brain's tts_server (Pocket TTS), same API
+    tts_voice: str  # auto | tartunlp | pocket
+    tts_speaker: str  # '' = the voice's default speaker
+    language: str  # et | et-en
+    max_utterance_seconds: float  # the recogniser's limit per utterance
     local_backend: object
     cloud_backend: object  # None when misconfigured
     cloud_error: str  # why cloud_backend is None
@@ -63,13 +67,24 @@ def load_config(env):
         cloud_prices=price_for(cloud_model, env) if cloud else None,
         whisper_url=env.get('WHISPER_URL', 'http://127.0.0.1:8081/inference'),
         tts_url=env.get('TTS_URL', 'http://127.0.0.1:8001/v2'),
-        tts_speaker=env.get('TTS_SPEAKER', 'mari'),
+        pocket_tts_url=env.get('POCKET_TTS_URL', 'http://127.0.0.1:8002/v2'),
+        tts_voice=env.get('TTS_VOICE', 'auto').strip().lower(),
+        tts_speaker=env.get('TTS_SPEAKER', '').strip(),
+        language=env.get('LANGUAGE', 'et').strip().lower(),
+        max_utterance_seconds=_seconds(env.get('UTTERANCE_LIMIT'), 15.0),
         local_backend=local,
         cloud_backend=cloud,
         cloud_error=error,
         vad_model=os.path.expanduser(
             env.get('VAD_MODEL', '~/.local/share/semubot/silero_vad.onnx')),
     )
+
+
+def _seconds(value, default):
+    try:
+        return float(value) if value not in (None, '') else default
+    except ValueError:
+        return default
 
 
 def _cloud_backend(env):

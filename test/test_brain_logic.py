@@ -223,11 +223,24 @@ def test_conversation_unchanged_on_backend_error():
 
 # --- Config ------------------------------------------------------------------
 
+def test_config_speech_keys_and_defaults():
+    config = load_config({})
+    assert config.pocket_tts_url == 'http://127.0.0.1:8002/v2'
+    assert (config.tts_voice, config.tts_speaker, config.language) == ('auto', '', 'et')
+    assert config.max_utterance_seconds == 15.0
+    config = load_config({'TTS_VOICE': 'Pocket', 'LANGUAGE': 'et-en', 'UTTERANCE_LIMIT': '30',
+                          'TTS_SPEAKER': 'rohemae'})
+    assert (config.tts_voice, config.tts_speaker) == ('pocket', 'rohemae')
+    assert config.language == 'et-en'
+    assert config.max_utterance_seconds == 30.0
+    assert load_config({'UTTERANCE_LIMIT': 'long'}).max_utterance_seconds == 15.0
+
+
 def test_config_defaults_and_missing_claude_key():
     config = load_config({})
     assert config.whisper_url == 'http://127.0.0.1:8081/inference'
     assert config.tts_url == 'http://127.0.0.1:8001/v2'
-    assert config.tts_speaker == 'mari'
+    assert config.tts_speaker == ''  # the active voice's default speaker
     assert config.local_backend.url == 'http://127.0.0.1:8082/v1/chat/completions'
     assert config.cloud_backend is None
     assert 'ANTHROPIC_API_KEY' in config.cloud_error
@@ -268,3 +281,5 @@ def test_profile_env():
     assert profile_env(values) == {'TTS_SPEAKER': 'vesta', 'CLOUD_PRICE_INPUT': '3.0'}
     config = load_config({**profile_env(values), 'TTS_SPEAKER': 'mari'})
     assert config.tts_speaker == 'mari'  # brain.env and the environment win over the profile
+    assert profile_env({'tts_voice': 'pocket', 'language': 'et-en'}) == {
+        'TTS_VOICE': 'pocket', 'LANGUAGE': 'et-en'}

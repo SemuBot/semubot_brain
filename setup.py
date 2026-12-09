@@ -21,6 +21,8 @@ setup(
     entry_points={
         'console_scripts': [
             'llm_controller = semubot_brain.llm_controller:main',
+            'asr_server = semubot_brain.asr_server:main',
+            'tts_server = semubot_brain.tts_server:main',
             ],
     },
 )
