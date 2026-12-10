@@ -1,4 +1,8 @@
-"""Daily count of cloud LLM requests, tokens and estimated cost (~/.config/semubot/cloud_usage.json)."""
+"""
+Daily count of cloud LLM requests, tokens and estimated cost.
+
+Kept in ~/.config/semubot/cloud_usage.json.
+"""
 import datetime
 import json
 import os
@@ -48,7 +52,11 @@ class UsageTracker:
             self.days = {}
 
     def record(self, usage, prices):
-        """Add one request. usage: token counts as reported by the API; prices: (in, out) or None."""
+        """
+        Add one request.
+
+        usage: token counts as reported by the API; prices: (in, out) or None.
+        """
         day = self.days.setdefault(self.today().isoformat(), {
             'requests': 0, 'input_tokens': 0, 'output_tokens': 0, 'cost': 0.0, 'unpriced': 0})
         day['requests'] += 1

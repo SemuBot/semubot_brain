@@ -60,7 +60,8 @@ def test_log_keeps_last_entries_and_rejects_unknown_kinds():
 def test_cost_and_prices():
     assert price_for('claude-opus-5-5', {}) == (4.0, 20.0)
     assert price_for('gpt-x', {}) is None
-    assert price_for('gpt-x', {'CLOUD_PRICE_INPUT': '1.5', 'CLOUD_PRICE_OUTPUT': '6'}) == (1.5, 6.0)
+    env = {'CLOUD_PRICE_INPUT': '1.5', 'CLOUD_PRICE_OUTPUT': '6'}
+    assert price_for('gpt-x', env) == (1.5, 6.0)
     usage = {'input_tokens': 1_000_000, 'output_tokens': 100_000,
              'cache_creation_input_tokens': 0, 'cache_read_input_tokens': 1_000_000}
     assert cost(usage, (4.0, 20.0)) == pytest.approx(4.0 + 2.0 + 0.4)

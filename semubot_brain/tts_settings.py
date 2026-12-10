@@ -1,4 +1,8 @@
-"""Speech settings (voice service, speaker, speed, language) shared via ~/.config/semubot/tts.json."""
+"""
+Speech settings shared through ~/.config/semubot/tts.json.
+
+Voice service, speaker, speed and language.
+"""
 # voice: which text-to-speech service speaks, 'tartunlp' or 'pocket', or 'auto' = the TartuNLP
 # voice in the Estonian-only language mode and Pocket TTS in the bilingual one.
 # language: 'et' (the robot answers in Estonian only) or 'et-en' (it may answer in English when
